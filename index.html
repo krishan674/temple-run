@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Temple Dash</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #000; overflow: hidden; font-family: 'Georgia', serif; }
+  #canvas { display: block; }
+
+  #ui {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 10;
+  }
+
+  #score-panel {
+    position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+    text-align: center; color: #FFD700; text-shadow: 0 0 20px #FF6B00;
+  }
+  #score-label { font-size: 12px; letter-spacing: 4px; text-transform: uppercase; opacity: 0.7; }
+  #score { font-size: 48px; font-weight: bold; line-height: 1; }
+  #coins-display {
+    position: fixed; top: 20px; right: 20px;
+    color: #FFD700; font-size: 20px; text-shadow: 0 0 10px #FF6B00;
+  }
+
+  #screen {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: linear-gradient(180deg, #0a0005 0%, #1a0510 40%, #2d0a1a 100%);
+    z-index: 20; pointer-events: all;
+    transition: opacity 0.5s;
+  }
+
+  #screen.hidden { opacity: 0; pointer-events: none; }
+
+  .temple-title {
+    font-size: 64px; font-weight: bold;
+    color: #FFD700;
+    text-shadow: 0 0 40px #FF6B00, 0 0 80px #FF4400;
+    letter-spacing: 6px;
+    margin-bottom: 8px;
+    animation: glow 2s ease-in-out infinite alternate;
+  }
+  .temple-sub {
+    font-size: 18px; letter-spacing: 8px;
+    color: #FF8C42; opacity: 0.8; margin-bottom: 60px;
+  }
+
+  @keyframes glow {
+    from { text-shadow: 0 0 40px #FF6B00, 0 0 80px #FF4400; }
+    to { text-shadow: 0 0 60px #FFD700, 0 0 120px #FF6B00; }
+  }
+
+  .btn {
+    padding: 16px 48px; font-size: 20px; letter-spacing: 4px;
+    background: linear-gradient(135deg, #FF6B00, #FFD700);
+    color: #000; font-weight: bold; border: none; border-radius: 4px;
+    cursor: pointer; text-transform: uppercase;
+    box-shadow: 0 0 30px #FF6B00;
+    transition: transform 0.1s, box-shadow 0.1s;
+    pointer-events: all;
+  }
+  .btn:hover { transform: scale(1.05); box-shadow: 0 0 50px #FFD700; }
+  .btn:active { transform: scale(0.98); }
+
+  .controls-hint {
+    margin-top: 40px; color: #FF8C42; opacity: 0.6;
+    font-size: 13px; letter-spacing: 2px; text-align: center; line-height: 2;
+  }
+
+  #final-score { font-size: 28px; color: #FFD700; margin-bottom: 10px; }
+  #game-over-title { font-size: 52px; color: #FF4444; text-shadow: 0 0 40px #FF0000; margin-bottom: 20px; letter-spacing: 4px; }
+
+  #swipe-overlay {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    z-index: 5; pointer-events: all;
+  }
+
+  /* Decorative corners */
+  .corner {
+    position: fixed; width: 60px; height: 60px;
+    border-color: #FF6B0044; border-style: solid; border-width: 0;
+  }
+  .corner.tl { top: 10px; left: 10px; border-top-width: 2px; border-left-width: 2px; }
+  .corner.tr { top: 10px; right: 10px; border-top-width: 2px; border-right-width: 2px; }
+  .corner.bl { bottom: 10px; left: 10px; border-bottom-width: 2px; border-left-width: 2px; }
+  .corner.br { bottom: 10px; right: 10px; border-bottom-width: 2px; border-right-width: 2px; }
+</style>
+</head>
+<body>
+
+<canvas id="canvas"></canvas>
+<div id="swipe-overlay"></div>
+
+<div id="ui">
+  <div class="corner tl"></div>
+  <div class="corner tr"></div>
+  <div class="corner bl"></div>
+  <div class="corner br"></div>
+  <div id="score-panel">
+    <div id="score-label">Distance</div>
+    <div id="score">0</div>
+  </div>
+  <div id="coins-display">🪙 <span id="coin-count">0</span></div>
+</div>
+
+<div id="screen">
+  <div class="temple-title">TEMPLE DASH</div>
+  <div class="temple-sub">ENDLESS RUNNER</div>
+  <button class="btn" id="start-btn">RUN!</button>
+  <div class="controls-hint">
+    ← → Arrow Keys / A D — Lane Change<br>
+    ↑ Space / W — Jump &nbsp;|&nbsp; ↓ / S — Slide<br>
+    📱 Swipe on Mobile
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ─── SCENE SETUP ───────────────────────────────────────────────
+const canvas = document.getElementById('canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.fog = new THREE.FogExp2(0x0a0005, 0.04);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0005);
+
+const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 80);
+camera.position.set(0, 4, 7);
+camera.lookAt(0, 1, 0);
+
+// ─── LIGHTING ───────────────────────────────────────────────────
+const ambientLight = new THREE.AmbientLight(0x220a10, 1.5);
+scene.add(ambientLight);
+
+const torchLight1 = new THREE.PointLight(0xFF6B00, 3, 20);
+torchLight1.position.set(-3, 3, 0);
+scene.add(torchLight1);
+
+const torchLight2 = new THREE.PointLight(0xFF6B00, 3, 20);
+torchLight2.position.set(3, 3, 0);
+scene.add(torchLight2);
+
+const headLight = new THREE.DirectionalLight(0xFFD070, 1.5);
+headLight.position.set(0, 10, 5);
+headLight.castShadow = true;
+scene.add(headLight);
+
+// ─── MATERIALS ───────────────────────────────────────────────────
+const stoneMat = new THREE.MeshLambertMaterial({ color: 0x3d2a1a });
+const stoneEdgeMat = new THREE.MeshLambertMaterial({ color: 0x5a3d28 });
+const goldMat = new THREE.MeshLambertMaterial({ color: 0xFFD700, emissive: 0x886600 });
+const playerMat = new THREE.MeshLambertMaterial({ color: 0xE8C49A });
+const playerClothMat = new THREE.MeshLambertMaterial({ color: 0x8B1A1A });
+const obstacleMat = new THREE.MeshLambertMaterial({ color: 0x2a1a0a });
+const obstacleGlowMat = new THREE.MeshLambertMaterial({ color: 0xFF4400, emissive: 0x441100 });
+const wallMat = new THREE.MeshLambertMaterial({ color: 0x2d1a0f });
+
+// ─── GAME STATE ───────────────────────────────────────────────────
+let gameState = 'menu'; // menu, playing, dead
+let score = 0;
+let coins = 0;
+let speed = 0.18;
+let frameCount = 0;
+
+const LANES = [-1.8, 0, 1.8];
+let playerLane = 1;
+let playerY = 0;
+let jumping = false;
+let sliding = false;
+let jumpVelocity = 0;
+let slideTimer = 0;
+let invincible = 0;
+
+// ─── PLAYER ───────────────────────────────────────────────────────
+const playerGroup = new THREE.Group();
+scene.add(playerGroup);
+
+// Body
+const bodyGeo = new THREE.BoxGeometry(0.5, 0.7, 0.35);
+const body = new THREE.Mesh(bodyGeo, playerClothMat);
+body.position.y = 0.85;
+body.castShadow = true;
+playerGroup.add(body);
+
+// Head
+const headGeo = new THREE.BoxGeometry(0.38, 0.38, 0.38);
+const head = new THREE.Mesh(headGeo, playerMat);
+head.position.y = 1.39;
+head.castShadow = true;
+playerGroup.add(head);
+
+// Legs
+const legGeo = new THREE.BoxGeometry(0.2, 0.5, 0.25);
+const legL = new THREE.Mesh(legGeo, playerClothMat);
+legL.position.set(-0.13, 0.35, 0);
+legL.castShadow = true;
+playerGroup.add(legL);
+
+const legR = new THREE.Mesh(legGeo, playerClothMat);
+legR.position.set(0.13, 0.35, 0);
+legR.castShadow = true;
+playerGroup.add(legR);
+
+// Arms
+const armGeo = new THREE.BoxGeometry(0.18, 0.5, 0.22);
+const armL = new THREE.Mesh(armGeo, playerMat);
+armL.position.set(-0.34, 0.85, 0);
+playerGroup.add(armL);
+
+const armR = new THREE.Mesh(armGeo, playerMat);
+armR.position.set(0.34, 0.85, 0);
+playerGroup.add(armR);
+
+playerGroup.position.set(LANES[1], 0, 3);
+
+// ─── TRACK TILES ─────────────────────────────────────────────────
+const TILE_LENGTH = 10;
+const TILE_WIDTH = 6;
+const NUM_TILES = 10;
+const tiles = [];
+
+function createTile(z) {
+  const group = new THREE.Group();
+
+  // Floor
+  const floorGeo = new THREE.BoxGeometry(TILE_WIDTH, 0.3, TILE_LENGTH);
+  const floor = new THREE.Mesh(floorGeo, stoneMat);
+  floor.position.y = -0.15;
+  floor.receiveShadow = true;
+  group.add(floor);
+
+  // Floor edge lines
+  const edgeGeo = new THREE.BoxGeometry(TILE_WIDTH + 0.1, 0.05, 0.1);
+  for (let i = -4; i <= 5; i++) {
+    const edge = new THREE.Mesh(edgeGeo, stoneEdgeMat);
+    edge.position.set(0, 0.01, i);
+    group.add(edge);
+  }
+
+  // Side walls
+  const wallGeo = new THREE.BoxGeometry(0.4, 4, TILE_LENGTH);
+  const wallL = new THREE.Mesh(wallGeo, wallMat);
+  wallL.position.set(-3.2, 2, 0);
+  wallL.receiveShadow = true;
+  group.add(wallL);
+
+  const wallR = new THREE.Mesh(wallGeo, wallMat);
+  wallR.position.set(3.2, 2, 0);
+  wallR.receiveShadow = true;
+  group.add(wallR);
+
+  // Wall torches
+  const torchGeo = new THREE.BoxGeometry(0.15, 0.4, 0.15);
+  const torchMat2 = new THREE.MeshLambertMaterial({ color: 0x5a3010 });
+  for (let side of [-1, 1]) {
+    for (let fz of [-3, 3]) {
+      const torch = new THREE.Mesh(torchGeo, torchMat2);
+      torch.position.set(side * 3.0, 2.2, fz);
+      group.add(torch);
+
+      const flame = new THREE.Mesh(
+        new THREE.SphereGeometry(0.12, 6, 6),
+        new THREE.MeshLambertMaterial({ color: 0xFF6B00, emissive: 0xFF3300 })
+      );
+      flame.position.set(side * 3.0, 2.55, fz);
+      group.add(flame);
+    }
+  }
+
+  // Ceiling pillars
+  const pillarGeo = new THREE.BoxGeometry(0.5, 5, 0.5);
+  for (let side of [-1, 1]) {
+    const pillar = new THREE.Mesh(pillarGeo, stoneEdgeMat);
+    pillar.position.set(side * 2.7, 2.5, -TILE_LENGTH / 2 + 0.5);
+    group.add(pillar);
+  }
+
+  group.position.z = z;
+  scene.add(group);
+  tiles.push({ group, z, hasObstacle: false });
+  return group;
+}
+
+// Init tiles
+for (let i = 0; i < NUM_TILES; i++) {
+  createTile(-i * TILE_LENGTH);
+}
+
+// ─── OBSTACLES ───────────────────────────────────────────────────
+const obstacles = [];
+
+function spawnObstacle(z) {
+  const type = Math.random();
+  const lane = Math.floor(Math.random() * 3);
+  const x = LANES[lane];
+  const group = new THREE.Group();
+  let data = { group, lane, z: z - 2, type: '' };
+
+  if (type < 0.35) {
+    // Low barrier — must jump
+    const barGeo = new THREE.BoxGeometry(1.4, 0.6, 0.4);
+    const bar = new THREE.Mesh(barGeo, obstacleMat);
+    bar.position.y = 0.3;
+    const glow = new THREE.Mesh(
+      new THREE.BoxGeometry(1.4, 0.08, 0.4),
+      obstacleGlowMat
+    );
+    glow.position.y = 0.62;
+    group.add(bar); group.add(glow);
+    data.type = 'barrier';
+    data.hitbox = { minY: 0, maxY: 0.65, w: 0.65 };
+
+  } else if (type < 0.65) {
+    // Tall wall — must slide or change lane
+    const wallGeo2 = new THREE.BoxGeometry(1.5, 2.2, 0.4);
+    const wall = new THREE.Mesh(wallGeo2, obstacleMat);
+    wall.position.y = 1.1;
+    const glow2 = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, 0.08, 0.42),
+      obstacleGlowMat
+    );
+    glow2.position.y = 2.25;
+    group.add(wall); group.add(glow2);
+    data.type = 'wall';
+    data.hitbox = { minY: 0, maxY: 2.3, w: 0.65 };
+
+  } else {
+    // Overhead — must slide
+    const topGeo = new THREE.BoxGeometry(1.6, 0.4, 0.5);
+    const top = new THREE.Mesh(topGeo, obstacleMat);
+    top.position.y = 1.5;
+    const glow3 = new THREE.Mesh(
+      new THREE.BoxGeometry(1.6, 0.08, 0.5),
+      obstacleGlowMat
+    );
+    glow3.position.y = 1.7;
+    group.add(top); group.add(glow3);
+
+    // Support pillars
+    for (let s of [-0.6, 0.6]) {
+      const suppGeo = new THREE.BoxGeometry(0.15, 1.5, 0.15);
+      const supp = new THREE.Mesh(suppGeo, stoneEdgeMat);
+      supp.position.set(s, 0.75, 0);
+      group.add(supp);
+    }
+    data.type = 'overhead';
+    data.hitbox = { minY: 1.1, maxY: 1.75, w: 0.75 };
+  }
+
+  group.position.set(x, 0, z - 2);
+  scene.add(group);
+  obstacles.push(data);
+}
+
+// ─── COINS ───────────────────────────────────────────────────────
+const coinMeshes = [];
+
+function spawnCoinRow(z, lane) {
+  for (let i = 0; i < 5; i++) {
+    const coinGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.08, 12);
+    const coin = new THREE.Mesh(coinGeo, goldMat);
+    coin.rotation.x = Math.PI / 2;
+    coin.position.set(LANES[lane], 0.8, z - i * 1.2);
+    scene.add(coin);
+    coinMeshes.push({ mesh: coin, z: z - i * 1.2, lane, collected: false });
+  }
+}
+
+// ─── INPUT ────────────────────────────────────────────────────────
+const keys = {};
+window.addEventListener('keydown', e => {
+  if (keys[e.code]) return;
+  keys[e.code] = true;
+  if (gameState !== 'playing') return;
+
+  if ((e.code === 'ArrowLeft' || e.code === 'KeyA') && playerLane > 0) {
+    playerLane--;
+  }
+  if ((e.code === 'ArrowRight' || e.code === 'KeyD') && playerLane < 2) {
+    playerLane++;
+  }
+  if ((e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') && !jumping && !sliding) {
+    jumping = true;
+    jumpVelocity = 0.22;
+  }
+  if ((e.code === 'ArrowDown' || e.code === 'KeyS') && !jumping) {
+    sliding = true;
+    slideTimer = 40;
+  }
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+// Touch / Swipe
+let touchStartX = 0, touchStartY = 0;
+const swipeOverlay = document.getElementById('swipe-overlay');
+
+swipeOverlay.addEventListener('touchstart', e => {
+  touchStartX = e.touches[0].clientX;
+  touchStartY = e.touches[0].clientY;
+}, { passive: true });
+
+swipeOverlay.addEventListener('touchend', e => {
+  if (gameState !== 'playing') return;
+  const dx = e.changedTouches[0].clientX - touchStartX;
+  const dy = e.changedTouches[0].clientY - touchStartY;
+  const absDx = Math.abs(dx), absDy = Math.abs(dy);
+  const threshold = 30;
+
+  if (absDx > absDy && absDx > threshold) {
+    if (dx < 0 && playerLane > 0) playerLane--;
+    else if (dx > 0 && playerLane < 2) playerLane++;
+  } else if (absDy > absDx && absDy > threshold) {
+    if (dy < 0 && !jumping && !sliding) {
+      jumping = true; jumpVelocity = 0.22;
+    } else if (dy > 0 && !jumping) {
+      sliding = true; slideTimer = 40;
+    }
+  }
+}, { passive: true });
+
+// ─── GAME LOGIC ───────────────────────────────────────────────────
+let spawnTimer = 0;
+let coinSpawnTimer = 0;
+let targetX = LANES[1];
+let laneChangeSpeed = 0.18;
+
+function startGame() {
+  // Reset
+  score = 0; coins = 0; speed = 0.18; frameCount = 0;
+  playerLane = 1; playerY = 0; jumping = false; sliding = false;
+  jumpVelocity = 0; slideTimer = 0; invincible = 0;
+  spawnTimer = 0; coinSpawnTimer = 0;
+
+  // Clear obstacles
+  obstacles.forEach(o => scene.remove(o.group));
+  obstacles.length = 0;
+
+  coinMeshes.forEach(c => scene.remove(c.mesh));
+  coinMeshes.length = 0;
+
+  // Reset tiles
+  tiles.forEach((t, i) => {
+    t.group.position.z = -i * TILE_LENGTH;
+    t.z = -i * TILE_LENGTH;
+  });
+
+  // Reset player
+  playerGroup.position.set(LANES[1], 0, 3);
+  playerGroup.rotation.set(0, 0, 0);
+  body.scale.set(1, 1, 1); body.position.y = 0.85;
+  head.position.y = 1.39;
+  legL.scale.set(1, 1, 1); legL.position.y = 0.35;
+  legR.scale.set(1, 1, 1); legR.position.y = 0.35;
+
+  gameState = 'playing';
+  document.getElementById('screen').classList.add('hidden');
+}
+
+function die() {
+  gameState = 'dead';
+  const screen = document.getElementById('screen');
+  screen.innerHTML = `
+    <div id="game-over-title">CAUGHT!</div>
+    <div id="final-score">Distance: ${Math.floor(score)}m &nbsp;|&nbsp; 🪙 ${coins}</div>
+    <button class="btn" id="start-btn" style="margin-top:30px">TRY AGAIN</button>
+    <div class="controls-hint" style="margin-top:20px">← → Move &nbsp;|&nbsp; ↑ Jump &nbsp;|&nbsp; ↓ Slide</div>
+  `;
+  screen.classList.remove('hidden');
+  document.getElementById('start-btn').addEventListener('click', startGame);
+}
+
+// ─── ANIMATION ───────────────────────────────────────────────────
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const delta = clock.getDelta();
+  frameCount++;
+
+  if (gameState !== 'playing') {
+    // Idle animations in menu
+    torchLight1.intensity = 2.5 + Math.sin(Date.now() * 0.003) * 0.8;
+    torchLight2.intensity = 2.5 + Math.sin(Date.now() * 0.003 + 1) * 0.8;
+    renderer.render(scene, camera);
+    return;
+  }
+
+  // Speed ramp
+  speed = 0.18 + score * 0.00008;
+
+  // Score
+  score += speed * 0.7;
+  document.getElementById('score').textContent = Math.floor(score);
+  document.getElementById('coin-count').textContent = coins;
+
+  // ─ Move tiles ─
+  tiles.forEach(tile => {
+    tile.group.position.z += speed;
+    tile.z += speed;
+
+    if (tile.z > 20) {
+      tile.z -= NUM_TILES * TILE_LENGTH;
+      tile.group.position.z = tile.z;
+    }
+  });
+
+  // ─ Spawn obstacles & coins ─
+  spawnTimer += speed;
+  coinSpawnTimer += speed;
+
+  if (spawnTimer > 9 + Math.random() * 6) {
+    spawnObstacle(-45);
+    spawnTimer = 0;
+  }
+  if (coinSpawnTimer > 6 + Math.random() * 4) {
+    spawnCoinRow(-40, Math.floor(Math.random() * 3));
+    coinSpawnTimer = 0;
+  }
+
+  // ─ Move obstacles ─
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    const o = obstacles[i];
+    o.group.position.z += speed;
+    o.z += speed;
+
+    if (o.z > 12) {
+      scene.remove(o.group);
+      obstacles.splice(i, 1);
+      continue;
+    }
+
+    // Collision
+    if (invincible <= 0) {
+      const dx = Math.abs(o.group.position.x - playerGroup.position.x);
+      const dz = Math.abs(o.z - playerGroup.position.z);
+
+      if (dx < o.hitbox.w && dz < 0.9) {
+        const py = playerY;
+        const ps = sliding ? 0.6 : 1.6;
+        const obsMinY = o.hitbox.minY;
+        const obsMaxY = o.hitbox.maxY;
+
+        // Check if player overlaps obstacle vertically
+        if (py + ps > obsMinY && py < obsMaxY) {
+          die();
+          return;
+        }
+      }
+    }
+  }
+
+  // ─ Move coins ─
+  for (let i = coinMeshes.length - 1; i >= 0; i--) {
+    const c = coinMeshes[i];
+    if (c.collected) continue;
+    c.mesh.position.z += speed;
+    c.z += speed;
+    c.mesh.rotation.y += 0.08;
+
+    if (c.z > 12) {
+      scene.remove(c.mesh);
+      coinMeshes.splice(i, 1);
+      continue;
+    }
+
+    // Coin collection
+    const dx = Math.abs(LANES[c.lane] - playerGroup.position.x);
+    const dy = Math.abs(c.mesh.position.y - (playerY + 0.8));
+    const dz = Math.abs(c.z - playerGroup.position.z);
+    if (dx < 0.8 && dy < 0.8 && dz < 1.0) {
+      c.collected = true;
+      scene.remove(c.mesh);
+      coinMeshes.splice(i, 1);
+      coins++;
+    }
+  }
+
+  // ─ Player X movement ─
+  targetX = LANES[playerLane];
+  playerGroup.position.x += (targetX - playerGroup.position.x) * laneChangeSpeed * 10 * delta;
+
+  // ─ Jump ─
+  if (jumping) {
+    playerY += jumpVelocity;
+    jumpVelocity -= 0.013;
+    if (playerY <= 0) {
+      playerY = 0; jumping = false; jumpVelocity = 0;
+    }
+  }
+  playerGroup.position.y = playerY;
+
+  // ─ Slide ─
+  if (sliding) {
+    slideTimer--;
+    body.scale.y = 0.5; body.position.y = 0.45;
+    head.position.y = 0.9;
+    legL.scale.y = 0.5; legL.position.y = 0.15;
+    legR.scale.y = 0.5; legR.position.y = 0.15;
+    if (slideTimer <= 0) {
+      sliding = false;
+      body.scale.y = 1; body.position.y = 0.85;
+      head.position.y = 1.39;
+      legL.scale.y = 1; legL.position.y = 0.35;
+      legR.scale.y = 1; legR.position.y = 0.35;
+    }
+  }
+
+  // ─ Run animation ─
+  const t = frameCount * 0.15;
+  if (!jumping && !sliding) {
+    legL.rotation.x = Math.sin(t) * 0.6;
+    legR.rotation.x = Math.sin(t + Math.PI) * 0.6;
+    armL.rotation.x = Math.sin(t + Math.PI) * 0.5;
+    armR.rotation.x = Math.sin(t) * 0.5;
+    body.rotation.z = Math.sin(t * 0.5) * 0.03;
+  }
+
+  // ─ Torch flicker ─
+  torchLight1.intensity = 2.5 + Math.sin(Date.now() * 0.004) * 0.8;
+  torchLight2.intensity = 2.5 + Math.sin(Date.now() * 0.004 + 1.5) * 0.8;
+
+  // ─ Camera follow ─
+  camera.position.x += (playerGroup.position.x * 0.3 - camera.position.x) * 0.08;
+  camera.position.y = 4 + playerY * 0.4;
+
+  if (invincible > 0) invincible--;
+
+  renderer.render(scene, camera);
+}
+
+// ─── RESIZE ───────────────────────────────────────────────────────
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ─── START ────────────────────────────────────────────────────────
+document.getElementById('start-btn').addEventListener('click', startGame);
+animate();
+</script>
+</body>
+</html>
